@@ -36,14 +36,17 @@ label.c{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:14
       <p class="mute" style="margin-top:0">Firme con el dedo dentro del recuadro.</p>
       <canvas id="pad"></canvas><button id="clr" type="button">Borrar firma</button>
       <label class="c"><input type="checkbox" id="ok"> Confirmo que recibí conforme el líquido indicado en este recibo.</label>
-      <button class="p" id="go" type="button" disabled>Firmar y generar PDF</button></div></div>
+      <button class="p" id="go" type="button" disabled>Firmar, descargar y enviar PDF</button></div></div>
   </div>
-  <div class="card" id="sDone" hidden><h2>Recibo firmado</h2><div class="b">
-    <p class="ok"><b>Listo.</b> Su recibo firmado quedó en un PDF.</p>
-    <p>1. Toque <b>Enviar a la empresa</b> y elija WhatsApp o correo.<br>2. Toque <b>Guardar en mi teléfono</b> para conservar su copia.</p>
-    <p class="mute" id="ct"></p>
-    <button class="p" id="share" type="button">Enviar a la empresa</button>
-    <button class="p" id="save" type="button" style="background:#fff;color:var(--navy)">Guardar en mi teléfono</button></div></div>
+  <div class="card" id="sDone" hidden><h2>Recibo firmado y descargado</h2><div class="b">
+    <p class="ok"><b>Listo.</b> Su copia en PDF ya se guardó en su teléfono.</p>
+    <p id="doneHelp" style="margin-bottom:8px">Toque <b>Enviar PDF a la empresa</b> para mandar el archivo adjunto por WhatsApp o correo.</p>
+    <div id="ctBox" style="background:var(--panel);border:1px solid var(--line);padding:8px 10px;border-radius:3px;margin-bottom:10px;font-size:14px" hidden>
+      <div id="ct"></div>
+      <button id="copyCt" type="button" style="margin-top:6px;padding:6px 10px;font-size:13px" hidden>Copiar número</button>
+    </div>
+    <button class="p" id="share" type="button">Enviar PDF a la empresa</button>
+    <button class="p" id="save" type="button" style="background:#fff;color:var(--navy)">Volver a descargar PDF</button></div></div>
 </main>
 <script>/** @license
  *
@@ -760,7 +763,7 @@ if (typeof module !== 'undefined') {
 }
 </script>
 <script>
-/* ---- desempaquetado ultracompacto del recibo ---- */
+/* ---- desempaquetado ultracompacto v3 del recibo ---- */
 var B64 = {
   enc: function (u) { var s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
   dec: function (s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
@@ -791,11 +794,26 @@ async function derivarCtr(pin, salt4) {
   var iv = new Uint8Array(16); iv.set(salt4); iv.set(buf.slice(16, 28), 4);
   return { key: key, iv: iv, mac: buf.slice(28, 32) };
 }
-function parseCompact(txt) {
+async function derivarCtr3(pin, salt3) {
+  var raw = new TextEncoder().encode(pin + ':b');
+  var base = await crypto.subtle.importKey('raw', raw, 'PBKDF2', false, ['deriveBits']);
+  var bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt3, iterations: 100000, hash: 'SHA-256' }, base, 256);
+  var buf = new Uint8Array(bits);
+  var key = await crypto.subtle.importKey('raw', buf.slice(0, 16), { name: 'AES-CTR' }, false, ['encrypt', 'decrypt']);
+  var iv = new Uint8Array(16); iv.set(salt3); iv.set(buf.slice(16, 29), 3);
+  return { key: key, iv: iv, mac: buf[29] };
+}
+function parseCompact(txt, hasDefaultDias) {
   var a = txt.split('\x1f');
   var num = function(i) { return a[i] ? parseFloat(a[i]) || 0 : 0; };
   var str = function(i) { return a[i] || ''; };
+  var r2 = function(n) { return Math.round((n + Number.EPSILON) * 100) / 100; };
   var fExpand = function(f) { var m = /^(\d{2})(\d{2})(\d{2})$/.exec(f || ''); return m ? (m[1] + '/' + m[2] + '/20' + m[3]) : (f || ''); };
+  var sueldo = num(5), bonif = num(6), igss = num(7), vac = num(13);
+  var aq = num(14), as = num(15), isr = num(16), orn = num(17), uni = num(18), cli = num(19);
+  var tIng = a[8] ? num(8) : r2(sueldo + vac + bonif);
+  var tDed = a[9] ? num(9) : r2(aq + as + igss + isr + orn + uni + cli);
+  var liq = a[10] ? num(10) : r2(tIng - tDed);
   return {
     pi: fExpand(str(0)),
     pf: fExpand(str(1)),
@@ -808,17 +826,27 @@ function parseCompact(txt) {
     df: str(26),
     ct: str(27) || PACK_DEF.ct,
     emp: {
-      nombre: str(2), puesto: str(3), dias: str(4),
-      sueldo: num(5), bonif: num(6), igss: num(7),
-      totalIng: num(8), totalDed: num(9), liquido: num(10),
-      codigo: str(11), depto: str(12), vacaciones: num(13),
-      anticipoQ: num(14), anticipoS: num(15), isr: num(16),
-      ornato: num(17), uniformes: num(18), cliente: num(19)
+      nombre: str(2), puesto: str(3), dias: str(4) || (hasDefaultDias ? '30' : ''),
+      sueldo: sueldo, bonif: bonif, igss: igss,
+      totalIng: tIng, totalDed: tDed, liquido: liq,
+      codigo: str(11), depto: str(12), vacaciones: vac,
+      anticipoQ: aq, anticipoS: as, isr: isr,
+      ornato: orn, uniformes: uni, cliente: cli
     }
   };
 }
 async function unpack(s, pin) {
   var mode = s[0], b = B64.dec(s.slice(1));
+  if (mode === 'u' || mode === 'k') {
+    var d0 = b;
+    if (mode === 'k') {
+      var k3 = await derivarCtr3(pin, b.slice(0, 3));
+      var p3 = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CTR', counter: k3.iv, length: 64 }, k3.key, b.slice(3)));
+      if (p3[0] !== k3.mac) throw new Error('PIN incorrecto');
+      d0 = p3.slice(1);
+    }
+    return parseCompact(new TextDecoder().decode(await zip(d0, false)), true);
+  }
   if (mode === 'q' || mode === 'c') {
     var d = b;
     if (mode === 'c') {
@@ -827,7 +855,7 @@ async function unpack(s, pin) {
       if (plain[0] !== k.mac[0] || plain[1] !== k.mac[1]) throw new Error('PIN incorrecto');
       d = plain.slice(2);
     }
-    return parseCompact(new TextDecoder().decode(await zip(d, false)));
+    return parseCompact(new TextDecoder().decode(await zip(d, false)), false);
   }
   var d2 = b;
   if (mode === 'e') d2 = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, await derivar(pin, b.slice(0, 16)), b.slice(28)));
@@ -861,7 +889,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     try { D = await unpack(raw, pin); } catch (e) { return false; }
     start(); return true;
   }
-  if (raw[0] === 'e' || raw[0] === 'c') {
+  if (raw[0] === 'e' || raw[0] === 'c' || raw[0] === 'k') {
     show('sPin');
     $('pinGo').onclick = async function () { if (!(await abrir($('pin').value.trim()))) $('pinErr').textContent = 'Código incorrecto. Revise el mensaje que le envió la empresa.'; };
   } else if (!(await abrir(''))) fail('El enlace está dañado o incompleto. Pida a la empresa que se lo envíe de nuevo.');
@@ -902,8 +930,44 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     return { url: c.toDataURL('image/png'), r: c.width / c.height };
   }
 
-  /* ---- PDF firmado: mismo diseño del generador + firma sobre «(F) Empleado» ---- */
-  $('go').onclick = function () {
+  /* ---- PDF firmado: descarga automática + envío adjunto en un solo flujo ---- */
+  var downloadedOnce = false, ctPhone = '';
+  function extraerDestino(ctRaw) {
+    var m = /wa\.me\/(\d+)/i.exec(ctRaw || '');
+    if (m) {
+      var digits = m[1];
+      var local = digits.length === 11 && digits.indexOf('502') === 0 ? digits.slice(3) : digits;
+      var pretty = local.length === 8 ? (local.slice(0, 4) + '-' + local.slice(4)) : ('+' + digits);
+      return { phone: local, label: 'Enviar por WhatsApp al: ' + pretty };
+    }
+    return { phone: '', label: ctRaw ? ('Enviar a: ' + ctRaw) : '' };
+  }
+  function guardar() {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    downloadedOnce = true;
+  }
+  async function compartirArchivo() {
+    var f = new File([blob], fname, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      try {
+        await navigator.share({
+          files: [f],
+          title: 'Boleta firmada - ' + D.emp.nombre,
+          text: 'Adjunto mi boleta de pago firmada (' + D.pi + ' al ' + D.pf + ').'
+        });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    return false;
+  }
+  $('go').onclick = async function () {
     try {
       var cfg = { empresa: D.em, nit: D.nit, periodoIni: D.pi, periodoFin: D.pf, formaPago: D.fp, labelBonif: D.lb, firmaNombre: D.fn, firmaPuesto: D.fu, deptoFijo: D.df, logo: LOGO_DEFAULT, logoRatio: 750 / 246 };
       var doc = buildPdf(window.jspdf.jsPDF, [D.emp], cfg), s = recortar();
@@ -917,31 +981,47 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
       blob = doc.output('blob');
       var pf = D.pf.split('/');
       fname = 'Recibo_' + D.emp.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + pf[2] + '-' + pf[1] + '.pdf';
-      var ctRaw = (D.ct || '').trim();
-      var isWaLink = /^https?:\/\//i.test(ctRaw);
-      if (isWaLink) {
-        $('ct').innerHTML = 'Al tocar <b>Enviar a la empresa</b>, se descargará su PDF firmado y se abrirá WhatsApp para que lo adjunte.';
-      } else {
-        $('ct').textContent = ctRaw ? 'Envíelo a: ' + ctRaw : '';
+
+      var dest = extraerDestino((D.ct || '').trim());
+      ctPhone = dest.phone;
+      if (dest.label) {
+        $('ct').innerHTML = '<b>' + esc(dest.label) + '</b>';
+        $('ctBox').hidden = false;
+        $('copyCt').hidden = !ctPhone;
       }
+
+      // 1. Descarga automática de su copia en el teléfono (una sola vez)
+      if (!downloadedOnce) guardar();
       show('sDone');
+
+      // 2. Abre inmediatamente el menú nativo para enviar el PDF adjunto
+      var shared = await compartirArchivo();
+      if (!shared && !(navigator.canShare && navigator.canShare({ files: [new File([blob], fname, { type: 'application/pdf' })] }))) {
+        $('doneHelp').innerHTML = 'Su navegador de computadora no adjunta archivos automáticamente. <b>Su PDF ya está descargado</b>: adjúntelo en WhatsApp Web o correo.';
+      }
     } catch (err) { alert('No se pudo generar el PDF: ' + err.message); }
   };
-  function guardar() { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); }
+  $('copyCt').onclick = function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(ctPhone);
+      $('copyCt').textContent = '¡Número copiado!';
+      setTimeout(function () { $('copyCt').textContent = 'Copiar número'; }, 2000);
+    } else {
+      window.prompt('Copie el número:', ctPhone);
+    }
+  };
   $('save').onclick = guardar;
   $('share').onclick = async function () {
-    var ctRaw = (D.ct || '').trim();
-    if (/^https?:\/\//i.test(ctRaw)) {
-      guardar();
-      setTimeout(function () {
-        window.location.href = ctRaw;
-      }, 450);
-      return;
+    var shared = await compartirArchivo();
+    if (!shared) {
+      if (!downloadedOnce) guardar();
+      var ctRaw = (D.ct || '').trim();
+      if (/^https?:\/\//i.test(ctRaw)) {
+        window.open(ctRaw, '_blank');
+      } else {
+        alert('El PDF ya está en sus Descargas (' + fname + '). Adjúntelo en WhatsApp o correo.');
+      }
     }
-    var f = new File([blob], fname, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [f] })) {
-      try { await navigator.share({ files: [f], title: 'Recibo firmado', text: 'Recibo de pago firmado – ' + D.emp.nombre }); } catch (e) { /* canceló */ }
-    } else { guardar(); alert('Este dispositivo no permite compartir directamente. Se descargó el PDF: envíelo manualmente a la empresa.'); }
   };
 })();
 </script>
