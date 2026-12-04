@@ -882,9 +882,20 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
   function show(id) { ['sErr', 'sPin', 'sRec', 'sDone'].forEach(function (x) { $(x).hidden = x !== id; }); }
   function fail(t) { $('errTxt').textContent = t; show('sErr'); }
 
-  var raw = location.hash.slice(1);
+  var raw = location.hash.slice(1).trim();
   if (!raw) return fail('Este enlace está incompleto. Pida a la empresa que se lo envíe de nuevo.');
   if (typeof CompressionStream === 'undefined') return fail('Su navegador es muy antiguo para abrir este recibo. Actualícelo o use Chrome o Safari.');
+  if (/^[a-z0-9]{4,8}$/i.test(raw)) {
+    try {
+      var rShort = await fetch('/api/get?c=' + encodeURIComponent(raw));
+      if (!rShort.ok) return fail('Este enlace ya expiró o no es válido. Pida a la empresa uno nuevo.');
+      var dShort = await rShort.json();
+      if (!dShort.ok || !dShort.payload) return fail('No se pudo cargar el recibo. Pida un enlace nuevo.');
+      raw = String(dShort.payload).replace(/^#/, '');
+    } catch (e) {
+      return fail('Sin conexión a internet para abrir el recibo. Revise su señal e intente de nuevo.');
+    }
+  }
   async function abrir(pin) {
     try { D = await unpack(raw, pin); } catch (e) { return false; }
     start(); return true;
