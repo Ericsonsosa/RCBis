@@ -930,8 +930,11 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     return { url: c.toDataURL('image/png'), r: c.width / c.height };
   }
 
-  /* ---- PDF firmado: compatible con Android, iPhone y PC ---- */
-  var downloadedOnce = false, ctPhone = '';
+  /* ---- PDF firmado: compatible con Android (Chrome y WhatsApp), iPhone y PC ---- */
+  var downloadedOnce = false, ctPhone = '', cachedFile = null;
+  var isAndroid = /Android/i.test(navigator.userAgent || '');
+  var isInAppWebView = /; wv\)|WhatsApp|FBAN|FBAV|Instagram/i.test(navigator.userAgent || '');
+
   function extraerDestino(ctRaw) {
     var m = /wa\.me\/(\d+)/i.exec(ctRaw || '');
     if (m) {
@@ -942,7 +945,9 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     }
     return { phone: '', label: ctRaw ? ('Enviar a: ' + ctRaw) : '' };
   }
+
   function guardar() {
+    if (!blob) return;
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = fname;
@@ -951,17 +956,63 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     a.remove();
     downloadedOnce = true;
   }
-  function compartirDirecto() {
-    var f = new File([blob], fname, { type: 'application/pdf' });
-    if (navigator.share) {
-      // En Android, pasar solo { files: [f] } (o con title) evita fallos de compatibilidad con WhatsApp
-      var payload = { files: [f], title: 'Boleta firmada - ' + D.emp.nombre };
-      if (!navigator.canShare || navigator.canShare({ files: [f] })) {
-        return navigator.share(payload);
-      }
+
+  function fallbackAbrirWhatsApp(motivoError) {
+    if (!downloadedOnce) guardar();
+    var ctRaw = (D.ct || '').trim();
+    var help = 'Su navegador en este teléfono no permite adjuntar archivos directamente. <b>Su PDF ya se descargó en su carpeta Descargas (' + esc(fname) + ')</b>.';
+    if (isAndroid && isInAppWebView) {
+      help += '<br><br><b>Consejo rápido:</b> Toque los <b>3 puntos (⋮)</b> arriba a la derecha y elija <b>«Abrir en Chrome»</b>, o toque el botón de abajo para abrir WhatsApp y adjuntar el archivo descargado.';
+    } else {
+      help += ' Toque el botón de abajo para abrir WhatsApp y adjúntelo con el ícono del clip (📎).';
     }
-    return null;
+    $('doneHelp').innerHTML = help;
+    if (motivoError && /^https?:\/\//i.test(ctRaw)) {
+      window.open(ctRaw, '_blank');
+    }
   }
+
+  function intentarCompartirArchivo(desdeBotonSecundario) {
+    if (!cachedFile && blob) {
+      cachedFile = new File([blob], fname, { type: 'application/pdf' });
+    }
+    if (!cachedFile || !navigator.share) {
+      fallbackAbrirWhatsApp(desdeBotonSecundario);
+      return;
+    }
+    var canFiles = true;
+    try {
+      if (navigator.canShare) canFiles = navigator.canShare({ files: [cachedFile] });
+    } catch (e) {
+      canFiles = false;
+    }
+    if (!canFiles) {
+      fallbackAbrirWhatsApp(desdeBotonSecundario);
+      return;
+    }
+    try {
+      var p = navigator.share({
+        files: [cachedFile],
+        title: 'Boleta firmada - ' + D.emp.nombre
+      });
+      if (p && typeof p.then === 'function') {
+        p.then(function () {
+          if (!downloadedOnce) guardar();
+        }).catch(function (err) {
+          // Si el usuario canceló el menú (AbortError), solo guardamos su copia sin abrir otra ventana
+          if (err && err.name === 'AbortError') {
+            if (!downloadedOnce) guardar();
+            return;
+          }
+          // Si Android rechazó navigator.share (NotAllowedError / DataError), activamos respaldo
+          fallbackAbrirWhatsApp(desdeBotonSecundario);
+        });
+      }
+    } catch (err) {
+      fallbackAbrirWhatsApp(desdeBotonSecundario);
+    }
+  }
+
   $('go').onclick = function () {
     try {
       var cfg = { empresa: D.em, nit: D.nit, periodoIni: D.pi, periodoFin: D.pf, formaPago: D.fp, labelBonif: D.lb, firmaNombre: D.fn, firmaPuesto: D.fu, deptoFijo: D.df, logo: LOGO_DEFAULT, logoRatio: 750 / 246 };
@@ -976,6 +1027,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
       blob = doc.output('blob');
       var pf = D.pf.split('/');
       fname = 'Recibo_' + D.emp.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + pf[2] + '-' + pf[1] + '.pdf';
+      cachedFile = new File([blob], fname, { type: 'application/pdf' });
 
       var dest = extraerDestino((D.ct || '').trim());
       ctPhone = dest.phone;
@@ -985,22 +1037,13 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
         $('copyCt').hidden = !ctPhone;
       }
 
-      // IMPORTANTE PARA ANDROID: invocar navigator.share INMEDIATAMENTE dentro del clic antes de descargar
-      var sharePromise = compartirDirecto();
       show('sDone');
-
-      if (sharePromise) {
-        sharePromise.then(function () {
-          if (!downloadedOnce) guardar();
-        }).catch(function () {
-          if (!downloadedOnce) guardar();
-        });
-      } else {
-        if (!downloadedOnce) guardar();
-        $('doneHelp').innerHTML = 'Su navegador no permite compartir archivos directamente. <b>Su PDF ya se descargó</b>: envíelo adjunto por WhatsApp o correo.';
-      }
+      // Intentar compartir inmediatamente; si Android bloquea por tiempo de generación del PDF,
+      // el usuario tiene el botón "Enviar PDF a la empresa" donde cachedFile ya está listo en 0 ms.
+      intentarCompartirArchivo(false);
     } catch (err) { alert('No se pudo generar el PDF: ' + err.message); }
   };
+
   $('copyCt').onclick = function () {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(ctPhone);
@@ -1012,18 +1055,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
   };
   $('save').onclick = guardar;
   $('share').onclick = function () {
-    var p = compartirDirecto();
-    if (p) {
-      p.catch(function () {});
-    } else {
-      if (!downloadedOnce) guardar();
-      var ctRaw = (D.ct || '').trim();
-      if (/^https?:\/\//i.test(ctRaw)) {
-        window.open(ctRaw, '_blank');
-      } else {
-        alert('El PDF ya está en sus Descargas (' + fname + '). Adjúntelo en WhatsApp o correo.');
-      }
-    }
+    intentarCompartirArchivo(true);
   };
 })();
 </script>
