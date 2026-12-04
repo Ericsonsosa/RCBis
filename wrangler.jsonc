@@ -1,0 +1,15 @@
+{
+  "name": "rcbis",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "RECIBOS_KV",
+      "id": "fdff71ebb72245c49c2ca8f804ced255"
+    }
+  ]
+}
