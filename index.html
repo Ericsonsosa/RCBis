@@ -760,10 +760,19 @@ if (typeof module !== 'undefined') {
 }
 </script>
 <script>
-/* ---- empaquetado del recibo dentro del enlace (nada se guarda en ningún servidor) ---- */
+/* ---- desempaquetado ultracompacto del recibo ---- */
 var B64 = {
   enc: function (u) { var s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
   dec: function (s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
+};
+var PACK_DEF = {
+  em: 'GRUPO BISEL, S.A.',
+  nit: '53611322',
+  fp: 'TRANSFERENCIA',
+  lb: 'Bonificación Dto. 78-89',
+  fn: 'MARJORIE SPROSS DE APARICIO',
+  fu: 'Gerente General',
+  ct: 'https://wa.me/50235200000?text=Hola!%2C%20Adjunto%20boleta%20firmada'
 };
 async function zip(u8, comprimir) {
   var st = new Blob([u8]).stream().pipeThrough(new (comprimir ? CompressionStream : DecompressionStream)('deflate-raw'));
@@ -773,18 +782,56 @@ async function derivar(pin, salt) {
   var m = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 150000, hash: 'SHA-256' }, m, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
-async function pack(obj, pin) {
-  var d = await zip(new TextEncoder().encode(JSON.stringify(obj)), true);
-  if (!pin) return 'p' + B64.enc(d);
-  var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  var ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, await derivar(pin, salt), d));
-  var out = new Uint8Array(28 + ct.length); out.set(salt); out.set(iv, 16); out.set(ct, 28);
-  return 'e' + B64.enc(out);
+async function derivarCtr(pin, salt4) {
+  var raw = new TextEncoder().encode(pin + ':bisel');
+  var base = await crypto.subtle.importKey('raw', raw, 'PBKDF2', false, ['deriveBits']);
+  var bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt4, iterations: 100000, hash: 'SHA-256' }, base, 256);
+  var buf = new Uint8Array(bits);
+  var key = await crypto.subtle.importKey('raw', buf.slice(0, 16), { name: 'AES-CTR' }, false, ['encrypt', 'decrypt']);
+  var iv = new Uint8Array(16); iv.set(salt4); iv.set(buf.slice(16, 28), 4);
+  return { key: key, iv: iv, mac: buf.slice(28, 32) };
+}
+function parseCompact(txt) {
+  var a = txt.split('\x1f');
+  var num = function(i) { return a[i] ? parseFloat(a[i]) || 0 : 0; };
+  var str = function(i) { return a[i] || ''; };
+  var fExpand = function(f) { var m = /^(\d{2})(\d{2})(\d{2})$/.exec(f || ''); return m ? (m[1] + '/' + m[2] + '/20' + m[3]) : (f || ''); };
+  return {
+    pi: fExpand(str(0)),
+    pf: fExpand(str(1)),
+    em: str(20) || PACK_DEF.em,
+    nit: str(21) || PACK_DEF.nit,
+    fp: str(22) || PACK_DEF.fp,
+    lb: str(23) || PACK_DEF.lb,
+    fn: str(24) || PACK_DEF.fn,
+    fu: str(25) || PACK_DEF.fu,
+    df: str(26),
+    ct: str(27) || PACK_DEF.ct,
+    emp: {
+      nombre: str(2), puesto: str(3), dias: str(4),
+      sueldo: num(5), bonif: num(6), igss: num(7),
+      totalIng: num(8), totalDed: num(9), liquido: num(10),
+      codigo: str(11), depto: str(12), vacaciones: num(13),
+      anticipoQ: num(14), anticipoS: num(15), isr: num(16),
+      ornato: num(17), uniformes: num(18), cliente: num(19)
+    }
+  };
 }
 async function unpack(s, pin) {
-  var b = B64.dec(s.slice(1)), d = b;
-  if (s[0] === 'e') d = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, await derivar(pin, b.slice(0, 16)), b.slice(28)));
-  var o = JSON.parse(new TextDecoder().decode(await zip(d, false)));
+  var mode = s[0], b = B64.dec(s.slice(1));
+  if (mode === 'q' || mode === 'c') {
+    var d = b;
+    if (mode === 'c') {
+      var k = await derivarCtr(pin, b.slice(0, 4));
+      var plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CTR', counter: k.iv, length: 64 }, k.key, b.slice(4)));
+      if (plain[0] !== k.mac[0] || plain[1] !== k.mac[1]) throw new Error('PIN incorrecto');
+      d = plain.slice(2);
+    }
+    return parseCompact(new TextDecoder().decode(await zip(d, false)));
+  }
+  var d2 = b;
+  if (mode === 'e') d2 = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, await derivar(pin, b.slice(0, 16)), b.slice(28)));
+  var o = JSON.parse(new TextDecoder().decode(await zip(d2, false)));
   if (o && o.emp && o.emp.n && !o.emp.nombre) {
     var e = o.emp;
     o.emp = {
@@ -814,7 +861,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     try { D = await unpack(raw, pin); } catch (e) { return false; }
     start(); return true;
   }
-  if (raw[0] === 'e') {
+  if (raw[0] === 'e' || raw[0] === 'c') {
     show('sPin');
     $('pinGo').onclick = async function () { if (!(await abrir($('pin').value.trim()))) $('pinErr').textContent = 'Código incorrecto. Revise el mensaje que le envió la empresa.'; };
   } else if (!(await abrir(''))) fail('El enlace está dañado o incompleto. Pida a la empresa que se lo envíe de nuevo.');
