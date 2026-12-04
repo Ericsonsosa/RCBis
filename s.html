@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Abriendo recibo...</title>
+<style>
+body{margin:0;font:16px/1.5 "Segoe UI",Arial,sans-serif;background:#f6f7fb;color:#1d2236;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;text-align:center}
+.box{background:#fff;border:1px solid #c9d0e3;padding:24px;max-width:420px;width:100%;border-radius:4px}
+h1{font-size:18px;color:#263673;margin:0 0 8px}
+p{margin:0;color:#667090;font-size:14px}
+.err{color:#a32424}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1 id="t">Abriendo su recibo...</h1>
+  <p id="m">Por favor espere un momento.</p>
+</div>
+<script>
+(async function () {
+  var code = (location.hash.slice(1) || location.search.slice(1)).replace(/[^A-Za-z0-9_-]/g, '');
+  if (!code) {
+    document.getElementById('t').textContent = 'Enlace incompleto';
+    document.getElementById('m').className = 'err';
+    document.getElementById('m').textContent = 'Falta el código del recibo. Pida a la empresa que le reenvíe el enlace.';
+    return;
+  }
+  try {
+    // Cache-busting suave para leer siempre el urls.json más reciente en GitHub Pages
+    var res = await fetch('urls.json?v=' + Math.floor(Date.now() / 60000));
+    if (!res.ok) throw new Error('No se encontró urls.json');
+    var map = await res.json();
+    var target = map[code];
+    if (!target) {
+      document.getElementById('t').textContent = 'Enlace no encontrado';
+      document.getElementById('m').className = 'err';
+      document.getElementById('m').textContent = 'Este código no existe o aún no se ha publicado. Consulte con la empresa.';
+      return;
+    }
+    // Si target empieza con #, redirige a index.html#... en el mismo directorio
+    if (target.charAt(0) === '#') {
+      location.replace('index.html' + target);
+    } else {
+      location.replace(target);
+    }
+  } catch (e) {
+    document.getElementById('t').textContent = 'Error al abrir el enlace';
+    document.getElementById('m').className = 'err';
+    document.getElementById('m').textContent = 'No se pudo cargar la configuración del enlace (' + e.message + ').';
+  }
+})();
+</script>
+</body>
+</html>
