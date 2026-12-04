@@ -930,7 +930,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     return { url: c.toDataURL('image/png'), r: c.width / c.height };
   }
 
-  /* ---- PDF firmado: descarga automática + envío adjunto en un solo flujo ---- */
+  /* ---- PDF firmado: compatible con Android, iPhone y PC ---- */
   var downloadedOnce = false, ctPhone = '';
   function extraerDestino(ctRaw) {
     var m = /wa\.me\/(\d+)/i.exec(ctRaw || '');
@@ -951,23 +951,18 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     a.remove();
     downloadedOnce = true;
   }
-  async function compartirArchivo() {
+  function compartirDirecto() {
     var f = new File([blob], fname, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [f] })) {
-      try {
-        await navigator.share({
-          files: [f],
-          title: 'Boleta firmada - ' + D.emp.nombre,
-          text: 'Adjunto mi boleta de pago firmada (' + D.pi + ' al ' + D.pf + ').'
-        });
-        return true;
-      } catch (e) {
-        return false;
+    if (navigator.share) {
+      // En Android, pasar solo { files: [f] } (o con title) evita fallos de compatibilidad con WhatsApp
+      var payload = { files: [f], title: 'Boleta firmada - ' + D.emp.nombre };
+      if (!navigator.canShare || navigator.canShare({ files: [f] })) {
+        return navigator.share(payload);
       }
     }
-    return false;
+    return null;
   }
-  $('go').onclick = async function () {
+  $('go').onclick = function () {
     try {
       var cfg = { empresa: D.em, nit: D.nit, periodoIni: D.pi, periodoFin: D.pf, formaPago: D.fp, labelBonif: D.lb, firmaNombre: D.fn, firmaPuesto: D.fu, deptoFijo: D.df, logo: LOGO_DEFAULT, logoRatio: 750 / 246 };
       var doc = buildPdf(window.jspdf.jsPDF, [D.emp], cfg), s = recortar();
@@ -990,14 +985,19 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
         $('copyCt').hidden = !ctPhone;
       }
 
-      // 1. Descarga automática de su copia en el teléfono (una sola vez)
-      if (!downloadedOnce) guardar();
+      // IMPORTANTE PARA ANDROID: invocar navigator.share INMEDIATAMENTE dentro del clic antes de descargar
+      var sharePromise = compartirDirecto();
       show('sDone');
 
-      // 2. Abre inmediatamente el menú nativo para enviar el PDF adjunto
-      var shared = await compartirArchivo();
-      if (!shared && !(navigator.canShare && navigator.canShare({ files: [new File([blob], fname, { type: 'application/pdf' })] }))) {
-        $('doneHelp').innerHTML = 'Su navegador de computadora no adjunta archivos automáticamente. <b>Su PDF ya está descargado</b>: adjúntelo en WhatsApp Web o correo.';
+      if (sharePromise) {
+        sharePromise.then(function () {
+          if (!downloadedOnce) guardar();
+        }).catch(function () {
+          if (!downloadedOnce) guardar();
+        });
+      } else {
+        if (!downloadedOnce) guardar();
+        $('doneHelp').innerHTML = 'Su navegador no permite compartir archivos directamente. <b>Su PDF ya se descargó</b>: envíelo adjunto por WhatsApp o correo.';
       }
     } catch (err) { alert('No se pudo generar el PDF: ' + err.message); }
   };
@@ -1011,9 +1011,11 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     }
   };
   $('save').onclick = guardar;
-  $('share').onclick = async function () {
-    var shared = await compartirArchivo();
-    if (!shared) {
+  $('share').onclick = function () {
+    var p = compartirDirecto();
+    if (p) {
+      p.catch(function () {});
+    } else {
       if (!downloadedOnce) guardar();
       var ctRaw = (D.ct || '').trim();
       if (/^https?:\/\//i.test(ctRaw)) {
