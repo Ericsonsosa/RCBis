@@ -26,7 +26,7 @@ export default {
         // Expira automáticamente en 90 días (7776000 segundos)
         await Promise.all(
           entries.map(([code, payload]) =>
-            env.RECIBOS_KV.put('r:' + code, String(payload), { expirationTtl: 7776000 })
+            env.RECIBOS_KV.put('r:' + code, String(payload), { expirationTtl: 2592000 })
           )
         );
         return new Response(JSON.stringify({ ok: true, count: entries.length }), {
