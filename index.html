@@ -23,7 +23,7 @@ input[type=text]{padding:10px;border:1px solid var(--line);width:100%;font-size:
 label.c{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:14.5px}[hidden]{display:none!important}
 </style></head>
 <body>
-<header><img id="lg" alt="Logo"><div><b>Recibo de pago de salario</b><div class="mute" id="emp"></div></div></header>
+<header><img id="lg" alt="Logo"><div><b id="hdrTit">Recibo de pago de salario</b><div class="mute" id="emp"></div></div></header>
 <main>
   <div class="card" id="sErr" hidden><div class="b err" id="errTxt"></div></div>
   <div class="card" id="sPin" hidden><h2>Código de acceso</h2><div class="b">
@@ -662,7 +662,7 @@ function buildPdf(JsPDF, emps, cfg) {
       doc.addImage(cfg.logo, 'PNG', X(62), Y(3 + (41 - lh) / 2), lw * k, lh * k);
     }
     txt(cfg.empresa, 234, 10, 16, { style: 'bold', color: NAVY, maxW: 270 });
-    txt('RECIBO DE PAGO DE SALARIO', 234, 29, 12, { style: 'bold', color: NAVY });
+    txt(cfg.tituloRecibo || 'RECIBO DE PAGO DE SALARIO', 234, 29, 12, { style: 'bold', color: NAVY, maxW: 270 });
     txt('Período de pago del ' + cfg.periodoIni + ' al ' + cfg.periodoFin, 234, 45, 9.5, { color: [50, 50, 50] });
 
     rect(521, 633, 0, 21, NAVY);
@@ -769,6 +769,7 @@ var B64 = {
   dec: function (s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
 };
 var PACK_DEF = {
+  tr: 'RECIBO DE PAGO DE SALARIO',
   em: 'GRUPO BISEL, S.A.',
   nit: '53611322',
   fp: 'TRANSFERENCIA',
@@ -825,6 +826,7 @@ function parseCompact(txt, hasDefaultDias) {
     fu: str(25) || PACK_DEF.fu,
     df: str(26),
     ct: str(27) || PACK_DEF.ct,
+    tr: str(28) || PACK_DEF.tr,
     emp: {
       nombre: str(2), puesto: str(3), dias: str(4) || (hasDefaultDias ? '30' : ''),
       sueldo: sueldo, bonif: bonif, igss: igss,
@@ -910,7 +912,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
     var ing = [['Salario', e.sueldo], [D.lb, e.bonif], ['Sueldo vacaciones', e.vacaciones]].filter(nz);
     var ded = [['Anticipo 1a. quincena', e.anticipoQ], ['Anticipos sobre sueldo', e.anticipoS], ['IGSS', e.igss], ['ISR', e.isr], ['Boleto de ornato', e.ornato], ['Uniforme', e.uniformes], ['Compra cliente interno', e.cliente]].filter(nz);
     var rows = function (a) { return a.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + q(r[1]) + '</td></tr>'; }).join(''); };
-    $('emp').textContent = D.em;
+    var tNice = (D.tr || PACK_DEF.tr); $('hdrTit').textContent = tNice.charAt(0) + tNice.slice(1).toLowerCase(); $('emp').textContent = D.em;
     $('rTit').textContent = 'Período del ' + D.pi + ' al ' + D.pf;
     $('rBody').innerHTML = '<p style="margin:0 0 6px"><b>' + esc(e.nombre) + '</b><br><span class="mute">' + esc(e.puesto) + (e.dias ? ' · ' + esc(e.dias) + ' días laborados' : '') + '</span></p>' +
       '<table><tr><th colspan="2">INGRESOS</th></tr>' + rows(ing) + '<tr class="tot"><td>Total ingresos</td><td>' + q(e.totalIng) + '</td></tr>' +
@@ -1026,7 +1028,7 @@ var LOGO_DEFAULT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAD2CAIAAA
 
   $('go').onclick = function () {
     try {
-      var cfg = { empresa: D.em, nit: D.nit, periodoIni: D.pi, periodoFin: D.pf, formaPago: D.fp, labelBonif: D.lb, firmaNombre: D.fn, firmaPuesto: D.fu, deptoFijo: D.df, logo: LOGO_DEFAULT, logoRatio: 750 / 246 };
+      var cfg = { tituloRecibo: D.tr || PACK_DEF.tr, empresa: D.em, nit: D.nit, periodoIni: D.pi, periodoFin: D.pf, formaPago: D.fp, labelBonif: D.lb, firmaNombre: D.fn, firmaPuesto: D.fu, deptoFijo: D.df, logo: LOGO_DEFAULT, logoRatio: 750 / 246 };
       var doc = buildPdf(window.jspdf.jsPDF, [D.emp], cfg), s = recortar();
       var k = 0.895, ox = (612 - 575 * k) / 2, X = function (px) { return ox + (px - 58) * k; }, Y = function (rel) { return 28.6 + rel * k; };
       var h = 26, w = h * s.r; if (w > 230) { w = 230; h = w / s.r; }
