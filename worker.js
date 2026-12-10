@@ -23,7 +23,7 @@ export default {
         const body = await request.json();
         const items = body && body.items ? body.items : {};
         const entries = Object.entries(items);
-        // Expira automáticamente en 90 días (7776000 segundos)
+        // Expira automáticamente en 90 días (2592000 segundos)
         await Promise.all(
           entries.map(([code, payload]) =>
             env.RECIBOS_KV.put('r:' + code, String(payload), { expirationTtl: 2592000 })
